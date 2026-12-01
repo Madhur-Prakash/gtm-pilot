@@ -5,7 +5,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
-## [Unreleased](https://github.com/Madhur-Prakash/gtm-pilot/compare/v1.1.1...HEAD)
+## [1.1.2](https://github.com/Madhur-Prakash/gtm-pilot/compare/v1.1.1...v1.1.2) - 2026-12-02
+
+Resumed recordings keep counting, and the recording screen shows pause totals.
 
 ### Added
 
@@ -16,8 +18,21 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The README, changelog, contributing guide and security policy now link to each other, and
   PyPI's project page links to the changelog, contributing guide and security policy.
 
+### Changed
+
+- **The recording screen shows totals across every pause.** Beside the samples and the
+  recorded time, it now shows the total time paused and the number of pauses, while recording
+  as well as while paused. The paused time adds up across pauses instead of starting again at
+  zero each time; the current pause's own length is shown beside the "Paused" state.
+
 ### Fixed
 
+- **A resumed recording counted its recorded time from zero.** Resume Recording (and Record
+  Session into an existing file) now carries on from the recording's earlier totals: the
+  samples, the time recorded, and the number and length of its pauses. gtm-pilot saves these
+  with the recording's settings in `.gtm-pilot-recordings`, as you record (every 30 s, and on
+  every pause and stop). For a recording made before this, the recorded time starts from its
+  sample count times its interval, and its earlier pauses aren't known.
 - `gtm-pilot --version` run from a source checkout (an editable install) now reports the
   version in `pyproject.toml`, instead of the one it had when it was installed.
 

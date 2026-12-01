@@ -191,7 +191,7 @@ class PilotApp(App):
         )
         self.push_screen(RecordScreen(
             self.runner, path, v["gpu"], v["interval"], v["duration"], v["system"],
-            resuming=resuming,
+            resuming=resuming, sessions=self.sessions,
         ))
 
     def _do_resume(self) -> None:

@@ -153,6 +153,11 @@ appends to the same file. A timed recording resumes for the time it has left, so
 time does not count towards its duration. `s` stops the recording, paused or not, and
 shows the summary.
 
+The recording screen shows the recording's totals: samples, time recorded (pauses left
+out), and the total time paused with the number of pauses. They carry on from where they
+were, across pauses and when a recording is resumed later, rather than starting at zero.
+While paused, the length of the current pause is shown too.
+
 To continue a recording after leaving it, even in a later gtm-pilot session, choose
 **Resume Recording** (`e`) and pick the file, or start gtm-pilot with `--resume FILE`.
 A recording always continues the way it was started: the GPU, the sampling interval and
@@ -237,9 +242,10 @@ llama3.1-8b_2026-11-13_21-10_after.json
 File behavior:
 
 - Existing recordings are appended to by gputaskman; Resume Recording relies on this.
-- The settings each recording was started with are kept in `.gtm-pilot-recordings` in the
-  sessions folder, so Resume Recording can reuse them. Deleting it only means Resume asks
-  for the settings again.
+- The settings each recording was started with, and its running totals (time recorded,
+  pauses, time paused), are kept in `.gtm-pilot-recordings` in the sessions folder, so
+  Resume Recording can reuse them. Deleting it only means Resume works the settings out from
+  the file again and estimates the recorded time from the sample count.
 - Snapshots are never overwritten.
 - Repeated measurements receive `-2`, `-3`, and later suffixes.
 - Measurement labels are made filesystem-safe and limited to 40 characters.

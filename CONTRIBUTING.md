@@ -141,8 +141,9 @@ For maintainers. gtm-pilot follows [Semantic Versioning](https://semver.org/): a
 (`1.1.1`) for fixes, a minor release (`1.2.0`) for new features, and a major release for
 changes that break how people use it.
 
-1. In [CHANGELOG.md](CHANGELOG.md), rename **Unreleased** to the new version with today's date,
-   point its link at `vX.Y.Z`, and start a new empty **Unreleased** section above it.
+1. In [CHANGELOG.md](CHANGELOG.md), rename **Unreleased** to the new version with today's date
+   and point its link at `vX.Y.Z`. Don't leave an empty **Unreleased** section behind: the next
+   change that isn't released yet adds one again.
 2. Set `version` in `pyproject.toml` and run `uv lock`.
 3. Commit, then tag and push:
 

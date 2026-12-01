@@ -15,7 +15,13 @@ from gtm_pilot.screens.missing import MissingScreen
 from gtm_pilot.screens.output import OutputScreen
 from gtm_pilot.screens.files import FilePicker
 from gtm_pilot.screens.record import PAUSED, PAUSING, RECORDING, RecordScreen
-from gtm_pilot.sessions import RecordingSettings, save_recording_settings
+from gtm_pilot.sessions import (
+    RecordingSettings,
+    RecordingTotals,
+    load_recording_totals,
+    save_recording_settings,
+    save_recording_totals,
+)
 
 
 class FakeGputaskman:
@@ -276,6 +282,83 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
             await pilot.pause()
             self.assertIsInstance(app.screen, OutputScreen)
             self.assertEqual(screen.samples, 3)
+
+    async def _pause(self, pilot, screen, seconds):
+        """Pause, and make the pause seem seconds long"""
+        await pilot.press("p")
+        screen._poll()
+        await pilot.pause()
+        self.assertEqual(screen.state, PAUSED)
+        screen.paused_at -= seconds
+
+    async def test_paused_time_adds_up_and_stays_shown(self):
+        runner = FakeGputaskman()
+        app = PilotApp(runner, self.sessions)
+        async with app.run_test() as pilot:
+            screen, path = await self._record(pilot, app, runner)
+            path.write_text('{"s": 1}\n')
+
+            await self._pause(pilot, screen, 5)
+            await pilot.press("p")  # resume
+            await pilot.pause()
+            await self._pause(pilot, screen, 3)
+            t = screen.totals()
+            self.assertEqual(t.pauses, 2)
+            self.assertGreaterEqual(t.paused, 8)  # the second pause adds to the first
+            self.assertLess(t.paused, 10)
+
+            await pilot.press("p")  # recording again: the totals are still shown
+            await pilot.pause()
+            screen._show_status()
+            status = str(screen.query_one("#record-status", Static).render())
+            self.assertIn("2 pauses", status)
+            self.assertIn("paused: 00:08", status)
+
+    async def test_resumed_recording_carries_on_its_totals(self):
+        runner = FakeGputaskman()
+        path = self.sessions / "run.jsonl"
+        path.write_text('{"s": 1}\n{"s": 2}\n')
+        save_recording_totals(self.sessions, path, RecordingTotals(recorded=100.0, pauses=2, paused=50.0))
+
+        app = PilotApp(runner, self.sessions)
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            screen = RecordScreen(runner, path, 0, 1.0, None, True, resuming=True, sessions=self.sessions)
+            app.push_screen(screen)
+            await pilot.pause()
+
+            t = screen.totals()
+            self.assertGreaterEqual(t.recorded, 100)
+            self.assertEqual(t.pauses, 2)
+            self.assertGreaterEqual(t.paused, 50)
+            status = str(screen.query_one("#record-status", Static).render())
+            self.assertIn("recorded: 01:4", status)  # 01:40 and counting, not 00:00
+            self.assertIn("samples: 2", status)
+
+            # One more pause, then stop: the saved totals include this session
+            await self._pause(pilot, screen, 10)
+            await pilot.press("s")
+            await pilot.pause()
+            saved = load_recording_totals(self.sessions, path)
+            self.assertEqual(saved.pauses, 3)
+            self.assertGreaterEqual(saved.paused, 60)
+            self.assertGreaterEqual(saved.recorded, 100)
+
+    async def test_older_recording_counts_its_samples_as_recorded_time(self):
+        runner = FakeGputaskman()
+        path = self.sessions / "old.jsonl"
+        path.write_text('{"s": 1}\n' * 6)  # never had totals saved
+        app = PilotApp(runner, self.sessions)
+        async with app.run_test() as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            screen = RecordScreen(runner, path, 0, 10.0, None, True, resuming=True, sessions=self.sessions)
+            app.push_screen(screen)
+            await pilot.pause()
+            t = screen.totals()
+            self.assertGreaterEqual(t.recorded, 60)  # 6 samples, 10 s apart
+            self.assertEqual(t.pauses, 0)
 
     async def test_stop_while_paused_finishes_straight_away(self):
         runner = FakeGputaskman()

@@ -117,6 +117,16 @@ class RecordingSettingsTests(unittest.TestCase):
         self.assertEqual(sessions.load_recording_settings(self.folder, a).gpu, 0)
         self.assertEqual(sessions.load_recording_settings(self.folder, b).gpu, 1)
 
+    def test_settings_and_totals_are_kept_together(self):
+        run = self.folder / "run.jsonl"
+        totals = sessions.RecordingTotals(recorded=120.0, pauses=2, paused=30.0)
+        sessions.save_recording_totals(self.folder, run, totals)
+        # Starting the recording again saves its settings: the totals stay
+        sessions.save_recording_settings(self.folder, run, sessions.RecordingSettings(0, 10.0, True))
+        self.assertEqual(sessions.load_recording_totals(self.folder, run), totals)
+        self.assertEqual(sessions.load_recording_settings(self.folder, run).interval, 10.0)
+        self.assertIsNone(sessions.load_recording_totals(self.folder, self.folder / "other.jsonl"))
+
     def test_broken_file_is_ignored(self):
         (self.folder / sessions.SETTINGS_FILE).write_text("not json")
         self.assertIsNone(sessions.load_recording_settings(self.folder, self.folder / "a.jsonl"))

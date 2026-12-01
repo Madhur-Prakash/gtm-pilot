@@ -19,11 +19,16 @@ from textual.widgets import Button, Footer, Header, ProgressBar, Static
 
 from .. import commands
 from ..gputaskman import Gputaskman, Result
+from ..sessions import RecordingTotals, load_recording_totals, save_recording_totals
 from .fit import FitsTerminal
 from .output import OutputScreen
 
 # How long to let record finish its last sample after Pause or Stop before killing it
 STOP_GRACE = 10.0
+
+# How often the running totals are saved while recording, so a crash or a
+# closed terminal loses at most this much of them
+SAVE_EVERY = 30.0
 
 # Where a recording is: "recording" (record running), "pausing" (asked to end,
 # finishing its sample), "paused" (no record running), "stopping", "finished"
@@ -82,7 +87,8 @@ class RecordScreen(FitsTerminal, Screen):
     ]
 
     def __init__(self, runner: Gputaskman, path: Path, gpu: int, interval: float,
-                 duration: float | None, system: bool, resuming: bool = False):
+                 duration: float | None, system: bool, resuming: bool = False,
+                 sessions: Path | None = None):
         super().__init__()
         self.runner = runner
         self.path = path
@@ -90,9 +96,10 @@ class RecordScreen(FitsTerminal, Screen):
         self.interval = interval
         self.duration = duration
         self.system = system
-        # Continuing a recording saved earlier (Resume Recording): samples
-        # already in the file are counted apart from this session's
+        # Continuing a recording saved earlier (Resume Recording)
         self.resuming = resuming
+        # Where the recording's running totals are kept (None: not kept)
+        self.sessions = sessions
 
         self.proc: subprocess.Popen | None = None
         self.stderr = tempfile.TemporaryFile()
@@ -100,13 +107,20 @@ class RecordScreen(FitsTerminal, Screen):
         self.samples = 0
         self.earlier_samples = 0
         self.pos = 0
+        # Totals from earlier sessions that added to this file; this
+        # session's own are counted below and added on top
+        self.earlier = RecordingTotals()
         self.pauses = 0
         # Seconds spent recording (paused time left out) by finished runs;
         # the run going on now adds the time since run_started
         self.recorded = 0.0
         self.run_started = 0.0
+        # Seconds spent paused by finished pauses; the pause going on now
+        # adds the time since paused_at
+        self.paused = 0.0
         self.paused_at = 0.0
         self.end_requested_at: float | None = None
+        self.saved_at = 0.0
 
     @property
     def finished(self) -> bool:
@@ -140,15 +154,23 @@ class RecordScreen(FitsTerminal, Screen):
             self.query_one("#record-progress").display = False
 
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        # record appends: only count lines written by this session
+        # record appends: count this session's lines apart from earlier ones
         if self.path.exists():
             self.pos = self.path.stat().st_size
-            if self.resuming:
-                self.earlier_samples = count_new_samples(self.path, 0)[0]
+            self.earlier_samples = count_new_samples(self.path, 0)[0]
+        if self.earlier_samples:
+            self.earlier = self._earlier_totals()
 
         if self._start_run(self.duration):
             self.set_interval(0.5, self._poll)
             self._poll()
+
+    def _earlier_totals(self) -> RecordingTotals:
+        """What earlier sessions added up to: saved by gtm-pilot, or for a
+        recording it never saved totals for, its samples times the interval
+        (no pauses known)"""
+        saved = load_recording_totals(self.sessions, self.path) if self.sessions else None
+        return saved or RecordingTotals(recorded=self.earlier_samples * self.interval)
 
     # ---------- one gputaskman record run ---------- #
 
@@ -181,9 +203,29 @@ class RecordScreen(FitsTerminal, Screen):
             self.proc.send_signal(signal.SIGINT)
 
     def recorded_time(self) -> float:
+        """This session's recording time, pauses left out"""
         if self.state == RECORDING:
             return self.recorded + time.monotonic() - self.run_started
         return self.recorded
+
+    def paused_time(self) -> float:
+        """This session's paused time, every pause together"""
+        if self.state == PAUSED:
+            return self.paused + time.monotonic() - self.paused_at
+        return self.paused
+
+    def totals(self) -> RecordingTotals:
+        """The recording's totals: earlier sessions plus this one"""
+        return RecordingTotals(
+            recorded=self.earlier.recorded + self.recorded_time(),
+            pauses=self.earlier.pauses + self.pauses,
+            paused=self.earlier.paused + self.paused_time(),
+        )
+
+    def _save_totals(self) -> None:
+        if self.sessions is not None and (self.samples or self.earlier_samples):
+            save_recording_totals(self.sessions, self.path, self.totals())
+        self.saved_at = time.monotonic()
 
     # ---------- polling ---------- #
 
@@ -197,6 +239,8 @@ class RecordScreen(FitsTerminal, Screen):
             self.query_one("#record-progress", ProgressBar).advance(new)
 
         self._show_status()
+        if time.monotonic() - self.saved_at > SAVE_EVERY:
+            self._save_totals()
 
         if self.state == PAUSED:
             return
@@ -213,20 +257,28 @@ class RecordScreen(FitsTerminal, Screen):
             self._done()
 
     def _show_status(self) -> None:
+        """State, then the recording's totals (earlier sessions included),
+        which carry on from where they were rather than restarting"""
         state = {
             RECORDING: "Recording",
             PAUSING: "Pausing (finishing the current sample)",
-            PAUSED: f"Paused for {elapsed_text(time.monotonic() - self.paused_at)}",
+            PAUSED: f"Paused (this pause: {elapsed_text(time.monotonic() - self.paused_at)})",
             STOPPING: "Stopping (finishing the current sample)",
         }.get(self.state, "")
-        line = f"{state}   samples: {self.samples}   recorded: {elapsed_text(self.recorded_time())}"
-        if self.pauses:
-            line += f"   pauses: {self.pauses}"
+        t = self.totals()
+        pauses = "pause" if t.pauses == 1 else "pauses"
+        lines = Text(state, style="bold yellow" if self.state in (PAUSING, PAUSED) else "bold")
+        lines.append(
+            f"\nsamples: {self.earlier_samples + self.samples}"
+            f"   recorded: {elapsed_text(t.recorded)}"
+            f"   paused: {elapsed_text(t.paused)} ({t.pauses} {pauses})"
+        )
         if self.earlier_samples:
-            line += f"\n{self.earlier_samples} sample(s) were already in the file"
-        self.query_one("#record-status", Static).update(Text(
-            line, style="bold yellow" if self.state in (PAUSING, PAUSED) else ""
-        ))
+            lines.append(
+                f"\n{self.samples} sample(s) this session, {self.earlier_samples} from before",
+                style="dim",
+            )
+        self.query_one("#record-status", Static).update(lines)
 
     # ---------- pause / resume ---------- #
 
@@ -247,6 +299,12 @@ class RecordScreen(FitsTerminal, Screen):
         self.sub_title = "Recording paused"
         self._set_pause_button("Resume", variant="success")
         self._show_status()
+        self._save_totals()
+
+    def _end_pause(self) -> None:
+        """Add the pause that is ending to the paused total"""
+        if self.state == PAUSED:
+            self.paused += time.monotonic() - self.paused_at
 
     def _resume(self) -> None:
         left = remaining_duration(self.duration, self.recorded)
@@ -255,6 +313,7 @@ class RecordScreen(FitsTerminal, Screen):
             self._done()
             return
 
+        self._end_pause()
         if self._start_run(left):
             self.sub_title = "Recording"
             self._set_pause_button("Pause", variant="warning")
@@ -290,9 +349,11 @@ class RecordScreen(FitsTerminal, Screen):
 
     def _done(self) -> None:
         asked_to_end = self.end_requested_at is not None
+        self._end_pause()  # stopped while paused: that pause counts too
         self.state = FINISHED
         new, self.pos = count_new_samples(self.path, self.pos)
         self.samples += new
+        self._save_totals()
 
         if self.proc.returncode != 0 and not asked_to_end:
             self.stderr.seek(0)
@@ -309,11 +370,14 @@ class RecordScreen(FitsTerminal, Screen):
         def summary(width: int) -> Result:
             return runner.capture(*commands.summary_args(path), columns=width)
 
+        t = self.totals()
         intro = f"Recorded {self.samples} sample(s) to {path}"
-        if self.pauses:
-            intro += f" (paused {self.pauses} time(s); nothing was sampled while paused)"
         if self.earlier_samples:
             intro += f"\n{self.earlier_samples + self.samples} sample(s) in the file in all"
+        intro += f"\nRecorded for {elapsed_text(t.recorded)} in all"
+        if t.pauses:
+            intro += (f", paused {t.pauses} time(s) for {elapsed_text(t.paused)} "
+                      "(nothing was sampled while paused)")
         intro += "\nTo add to it later: Resume Recording (e) on the menu."
 
         if runner.supports("summary"):
@@ -335,7 +399,14 @@ class RecordScreen(FitsTerminal, Screen):
         button.disabled = False
 
     def on_unmount(self) -> None:
-        # Leaving the app mid-recording: don't leave record running unseen
+        # Leaving the app mid-recording: don't leave record running unseen,
+        # and keep the totals so far for a later Resume Recording
+        if not self.finished:
+            if self.state == RECORDING:
+                self.recorded += time.monotonic() - self.run_started
+            self._end_pause()
+            self.state = FINISHED
+            self._save_totals()
         if self.proc is not None and self.proc.poll() is None:
             self.proc.terminate()
         self.stderr.close()

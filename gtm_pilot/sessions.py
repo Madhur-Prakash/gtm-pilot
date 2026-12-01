@@ -77,13 +77,43 @@ def _read_settings(folder: Path) -> dict:
 def save_recording_settings(folder: Path, path: Path, settings: RecordingSettings) -> None:
     """Remember how path was recorded. Best effort: a read-only folder only
     means Resume asks for the settings again."""
+    _update_entry(folder, path, asdict(settings))
+
+
+def _update_entry(folder: Path, path: Path, values: dict) -> None:
+    """Merge values into path's entry, keeping what else it holds (its
+    settings and its totals are saved at different times)"""
     data = _read_settings(folder)
-    data[_settings_key(path)] = asdict(settings)
+    key = _settings_key(path)
+    entry = data.get(key) if isinstance(data.get(key), dict) else {}
+    data[key] = {**entry, **values}
     try:
         folder.mkdir(parents=True, exist_ok=True)
         (folder / SETTINGS_FILE).write_text(json.dumps(data, indent=1), encoding="utf-8")
     except OSError:
         pass
+
+
+@dataclass(frozen=True)
+class RecordingTotals:
+    """A recording's running totals across every session that added to it,
+    so a resumed recording carries on counting instead of starting at zero"""
+    recorded: float = 0.0  # seconds spent recording, pauses left out
+    pauses: int = 0
+    paused: float = 0.0  # seconds spent paused, all pauses together
+
+
+def save_recording_totals(folder: Path, path: Path, totals: RecordingTotals) -> None:
+    _update_entry(folder, path, {"totals": asdict(totals)})
+
+
+def load_recording_totals(folder: Path, path: Path) -> RecordingTotals | None:
+    entry = _read_settings(folder).get(_settings_key(path))
+    try:
+        t = entry["totals"]
+        return RecordingTotals(float(t["recorded"]), int(t["pauses"]), float(t["paused"]))
+    except (TypeError, KeyError, ValueError):
+        return None
 
 
 def load_recording_settings(folder: Path, path: Path) -> RecordingSettings | None:
