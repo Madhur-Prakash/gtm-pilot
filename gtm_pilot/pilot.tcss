@@ -132,6 +132,20 @@ OptionsForm, FilePicker, KeysScreen {
     margin-top: 1;
 }
 
+/* Live charts below the buttons, set apart like gputaskman's panels */
+#record-charts-title {
+    margin-top: 1;
+    padding-top: 1;
+    border-top: solid $accent 50%;
+    color: $accent;
+    text-style: bold;
+}
+
+#record-charts {
+    margin-top: 1;
+    height: auto;
+}
+
 /* ---------- gputaskman not found ---------- */
 
 #missing-box {

@@ -1,5 +1,6 @@
 """UI tests with a fake gputaskman: no GPU or real gputaskman needed."""
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -359,6 +360,56 @@ class AppTests(unittest.IsolatedAsyncioTestCase):
             t = screen.totals()
             self.assertGreaterEqual(t.recorded, 60)  # 6 samples, 10 s apart
             self.assertEqual(t.pauses, 0)
+
+    async def test_live_charts_follow_the_samples(self):
+        runner = FakeGputaskman()
+        app = PilotApp(runner, self.sessions)
+        async with app.run_test(size=(110, 50)) as pilot:
+            screen, path = await self._record(pilot, app, runner)
+            charts_box = screen.query_one("#record-charts", Static)
+            self.assertIn("first sample", str(charts_box.render()))
+
+            sample = {"taken": 1, "gpu": "Test GPU A", "vram_used": 2 * 1024 ** 3,
+                      "vram_total": 8 * 1024 ** 3, "device": {"util_gpu": 42}}
+            path.write_text(json.dumps(sample) + "\n")
+            screen._poll()
+            await pilot.pause()
+            shown = str(charts_box.render())
+            self.assertIn("GPU    42%", shown)
+            self.assertIn("2.00 GB / 8.00 GB", shown)
+
+            await pilot.press("c")  # hide
+            await pilot.pause()
+            self.assertFalse(charts_box.display)
+            await pilot.press("c")
+            await pilot.pause()
+            self.assertTrue(charts_box.display)
+
+    async def test_resumed_recording_charts_start_with_its_history(self):
+        runner = FakeGputaskman()
+        path = self.sessions / "run.jsonl"
+        path.write_text("".join(
+            json.dumps({"taken": i, "gpu": "Test GPU A", "device": {"util_gpu": 70}}) + "\n" for i in range(5)
+        ))
+        app = PilotApp(runner, self.sessions)
+        async with app.run_test(size=(110, 50)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            screen = RecordScreen(runner, path, 0, 1.0, None, True, resuming=True, sessions=self.sessions)
+            app.push_screen(screen)
+            await pilot.pause()
+            self.assertEqual(len(screen.history), 5)
+            self.assertIn("GPU    70%", str(screen.query_one("#record-charts", Static).render()))
+
+    async def test_record_buttons_stay_on_a_short_terminal_with_charts(self):
+        runner = FakeGputaskman()
+        app = PilotApp(runner, self.sessions)
+        async with app.run_test(size=(100, 24)) as pilot:
+            screen, _ = await self._record(pilot, app, runner)
+            await pilot.pause()
+            for button in screen.query(Button):
+                self.assertTrue(screen.region.contains_region(button.region),
+                                f"{button.id} is off a 24-row screen: {button.region}")
 
     async def test_stop_while_paused_finishes_straight_away(self):
         runner = FakeGputaskman()

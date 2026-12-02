@@ -12,8 +12,8 @@ uv tool upgrade gtm-pilot
 
 | Version | Supported |
 |---|---|
-| 1.1.x (latest) | Yes |
-| Older than 1.1 | No: upgrade to the latest release |
+| 1.2.x (latest) | Yes |
+| Older than 1.2 | No: upgrade to the latest release |
 
 ## Reporting a vulnerability
 

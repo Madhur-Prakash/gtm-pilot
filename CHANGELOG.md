@@ -5,6 +5,26 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [1.2.0](https://github.com/Madhur-Prakash/gtm-pilot/compare/v1.1.2...v1.2.0) - 2026-12-02
+
+Live charts while recording.
+
+### Added
+
+- **Live charts on the recording screen**, in the style of gputaskman's own screen: a VRAM
+  bar (used, total and shared RAM), history charts for VRAM, GPU activity, memory activity,
+  temperature and power, system RAM and CPU when the recording includes them, and the
+  processes holding the most VRAM. Each chart has one column per sample, newest on the right,
+  as many as fit the terminal. They are drawn from the samples gputaskman writes, so
+  gtm-pilot still never reads the GPU itself; `n/a` values are left blank.
+- A resumed recording's charts start with its recent history, read from the end of the file.
+- `c` shows or hides the charts.
+
+### Changed
+
+- Counting the samples already in a recording reads it a block at a time, instead of loading
+  a recording of many hours into memory at once.
+
 ## [1.1.2](https://github.com/Madhur-Prakash/gtm-pilot/compare/v1.1.1...v1.1.2) - 2026-12-02
 
 Resumed recordings keep counting, and the recording screen shows pause totals.

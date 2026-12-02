@@ -18,6 +18,7 @@ from textual.screen import Screen
 from textual.widgets import Button, Footer, Header, ProgressBar, Static
 
 from .. import commands
+from ..charts import History, parse_lines, tail_lines
 from ..gputaskman import Gputaskman, Result
 from ..sessions import RecordingTotals, load_recording_totals, save_recording_totals
 from .fit import FitsTerminal
@@ -35,23 +36,47 @@ SAVE_EVERY = 30.0
 RECORDING, PAUSING, PAUSED, STOPPING, FINISHED = "recording", "pausing", "paused", "stopping", "finished"
 
 
-def count_new_samples(path: Path, pos: int) -> tuple[int, int]:
+def read_new_lines(path: Path, pos: int) -> tuple[list[bytes], int]:
     """(complete lines appended after byte pos, new pos). A half-written
     last line is left for the next call."""
     try:
         size = path.stat().st_size
     except FileNotFoundError:
-        return 0, pos
+        return [], pos
 
     if size <= pos:
-        return 0, pos
+        return [], pos
 
     with open(path, "rb") as f:
         f.seek(pos)
         chunk = f.read(size - pos)
 
     end = chunk.rfind(b"\n") + 1
-    return chunk[:end].count(b"\n"), pos + end
+    return chunk[:end].splitlines(), pos + end
+
+
+def count_new_samples(path: Path, pos: int) -> tuple[int, int]:
+    """(complete lines appended after byte pos, new pos), read a block at a
+    time so a recording of many hours isn't loaded whole"""
+    try:
+        size = path.stat().st_size
+    except FileNotFoundError:
+        return 0, pos
+
+    count, last_newline = 0, pos
+    with open(path, "rb") as f:
+        f.seek(pos)
+        offset = pos
+        while offset < size:
+            block = f.read(min(1 << 20, size - offset))
+            if not block:
+                break
+            count += block.count(b"\n")
+            newline = block.rfind(b"\n")
+            if newline >= 0:
+                last_newline = offset + newline + 1
+            offset += len(block)
+    return count, last_newline
 
 
 def elapsed_text(seconds: float) -> str:
@@ -77,12 +102,14 @@ class RecordScreen(FitsTerminal, Screen):
     # Scroll the box rather than letting the buttons fall off a short terminal
     BODY = "#record-box"
     BOX = None
-    BODY_MAX = 40
+    # Room for the live charts below the buttons
+    BODY_MAX = 64
 
     BINDINGS = [
         Binding("p", "toggle_pause", "Pause / Resume"),
         Binding("space", "toggle_pause", "Pause / Resume", show=False),
         Binding("s", "stop", "Stop recording"),
+        Binding("c", "toggle_charts", "Charts"),
         Binding("escape", "stop", "Stop", show=False),
     ]
 
@@ -121,6 +148,8 @@ class RecordScreen(FitsTerminal, Screen):
         self.paused_at = 0.0
         self.end_requested_at: float | None = None
         self.saved_at = 0.0
+        # Recent readings for the live charts
+        self.history = History()
 
     @property
     def finished(self) -> bool:
@@ -141,6 +170,8 @@ class RecordScreen(FitsTerminal, Screen):
             with Horizontal(classes="buttons"):
                 yield Button("Pause", id="pause", variant="warning")
                 yield Button("Stop recording", id="stop", variant="error")
+            yield Static("Live from the recording  (c hides)", id="record-charts-title")
+            yield Static(id="record-charts")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -160,6 +191,9 @@ class RecordScreen(FitsTerminal, Screen):
             self.earlier_samples = count_new_samples(self.path, 0)[0]
         if self.earlier_samples:
             self.earlier = self._earlier_totals()
+            # Resuming: the charts start with the recording's recent history
+            self.history.add(parse_lines(tail_lines(self.path, self.history.readings.maxlen)))
+        self._draw_charts()
 
         if self._start_run(self.duration):
             self.set_interval(0.5, self._poll)
@@ -171,6 +205,26 @@ class RecordScreen(FitsTerminal, Screen):
         (no pauses known)"""
         saved = load_recording_totals(self.sessions, self.path) if self.sessions else None
         return saved or RecordingTotals(recorded=self.earlier_samples * self.interval)
+
+    # ---------- live charts ---------- #
+
+    def _draw_charts(self) -> None:
+        charts = self.query_one("#record-charts", Static)
+        if charts.display:
+            # The width the charts get inside the box (fall back before layout)
+            width = charts.content_size.width or max(40, self.size.width - 12)
+            charts.update(self.history.render(width))
+
+    def on_resize(self) -> None:
+        self.call_after_refresh(self._draw_charts)
+
+    def action_toggle_charts(self) -> None:
+        shown = not self.query_one("#record-charts").display
+        self.query_one("#record-charts").display = shown
+        self.query_one("#record-charts-title").display = shown
+        if shown:
+            self.call_after_refresh(self._draw_charts)
+        self.fit_body()
 
     # ---------- one gputaskman record run ---------- #
 
@@ -233,10 +287,12 @@ class RecordScreen(FitsTerminal, Screen):
         if self.finished or self.proc is None:
             return
 
-        new, self.pos = count_new_samples(self.path, self.pos)
-        if new:
-            self.samples += new
-            self.query_one("#record-progress", ProgressBar).advance(new)
+        lines, self.pos = read_new_lines(self.path, self.pos)
+        if lines:
+            self.samples += len(lines)
+            self.query_one("#record-progress", ProgressBar).advance(len(lines))
+            self.history.add(parse_lines(lines))
+            self._draw_charts()
 
         self._show_status()
         if time.monotonic() - self.saved_at > SAVE_EVERY:

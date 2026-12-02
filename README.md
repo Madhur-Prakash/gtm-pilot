@@ -48,6 +48,8 @@ gtm-pilot is an independent, unofficial companion to [gputaskman](https://github
 - One-shot GPU snapshots.
 - Time-based or manually stopped recording sessions.
 - Live recording sample counts and progress.
+- Live charts while recording, in the style of gputaskman's screen: VRAM, GPU and memory
+  activity, temperature, power, system RAM and CPU, and the processes using the most VRAM.
 - Pause and resume a recording while it runs, or continue a saved recording later with its original settings.
 - Recording summaries and offline replays.
 - Before-and-after measurements for model loads and scripts.
@@ -153,6 +155,21 @@ appends to the same file. A timed recording resumes for the time it has left, so
 time does not count towards its duration. `s` stops the recording, paused or not, and
 shows the summary.
 
+### Live charts while recording
+
+Below the buttons, the recording screen draws live charts from the samples gputaskman
+writes, in the style of gputaskman's own screen:
+
+- a VRAM bar with the amount used, the total and shared (RAM) memory;
+- history charts for VRAM, GPU activity, memory activity, temperature and power;
+- system RAM and CPU, when the recording includes them;
+- the processes holding the most VRAM in the latest sample.
+
+Each chart shows one column per sample, newest on the right, as many as fit the terminal's
+width. A resumed recording starts with its recent history. Values gputaskman reports as
+`n/a` are left blank, and charts the recording has no data for (such as RAM and CPU in a
+recording made without them) aren't shown. Press `c` to hide or show the charts.
+
 The recording screen shows the recording's totals: samples, time recorded (pauses left
 out), and the total time paused with the number of pauses. They carry on from where they
 were, across pauses and when a recording is resumed later, rather than starting at zero.
@@ -180,6 +197,7 @@ sample timestamps.
 | File picker | `Down Arrow` | Move from the path field to the list |
 | File picker | `Enter` | Open a file or enter a folder |
 | Recording | `p` or `Space` | Pause or resume recording |
+| Recording | `c` | Show or hide the live charts |
 | Recording | `s` or `Esc` | Stop recording |
 | Output | Arrow keys, `Page Up`, `Page Down` | Scroll output |
 | Output | `Esc`, `q`, `Enter` | Return to the menu |
@@ -280,7 +298,8 @@ of being silently discarded.
 - Every measurement comes from the installed gputaskman executable.
 - Text-producing commands run away from the UI thread and appear in scrollable output pages.
 - Live View and Replay hand the terminal to gputaskman's own full-screen interface.
-- Record Session counts complete samples as they are written.
+- Record Session counts complete samples as they are written, and draws its live charts
+  from them: gtm-pilot reads the numbers in gputaskman's own samples, never the GPU.
 - On Linux and macOS, stopping or pausing a recording sends `SIGINT`.
 - On Windows, stopping or pausing a background recording terminates its process after
   finished samples have been preserved.
@@ -310,6 +329,7 @@ gtm_pilot/
   gputaskman.py     executable discovery and command execution
   commands.py       gputaskman argument builders
   sessions.py       session paths and filenames
+  charts.py         live charts drawn from recorded samples
   pathcomplete.py   file-picker autocomplete
   pilot.tcss        Textual styles
   screens/          application screens and dialogs

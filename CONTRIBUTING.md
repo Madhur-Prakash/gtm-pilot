@@ -73,6 +73,7 @@ With pip: `python -m unittest discover -s tests`.
 | File | What it covers |
 |---|---|
 | `tests/test_app.py` | The UI, driven by Textual's test pilot and a fake gputaskman |
+| `tests/test_charts.py` | Live charts: reading samples and drawing them |
 | `tests/test_commands.py` | gputaskman argument lists, CLI helpers, small functions |
 | `tests/test_gputaskman.py` | Finding gputaskman and parsing its output |
 | `tests/test_pathcomplete.py` | File picker autocomplete |

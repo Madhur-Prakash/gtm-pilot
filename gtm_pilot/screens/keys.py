@@ -43,6 +43,7 @@ def keys_table() -> Table:
 
     section("Recording")
     table.add_row("p or Space", "Pause / resume (nothing is sampled while paused)")
+    table.add_row("c", "Show or hide the live charts")
     table.add_row("s or Esc", "Stop (every finished sample is kept)")
 
     section("Output pages")
