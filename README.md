@@ -1,6 +1,6 @@
 <div align="center">
 
-# gtm-pilot
+<img width="391" height="142" alt="ascii-art-text" src="https://github.com/user-attachments/assets/88c555cf-0b46-421a-8806-d2f9e596d618" />
 
 <p>A guided terminal interface for <a href="https://github.com/shanselman/gputaskman">gputaskman</a>.</p>
 
